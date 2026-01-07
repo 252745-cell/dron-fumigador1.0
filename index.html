@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GCS - AgroScan Ultimate v5.2</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap');
+        
+        :root {
+            --neon-green: #4ade80;
+            --neon-blue: #22d3ee;
+            --alert-red: #ef4444;
+            --dark-bg: #020617;
+            --panel-bg: rgba(15, 23, 42, 0.85);
+        }
+
+        body {
+            background-color: var(--dark-bg);
+            color: #f8fafc;
+            font-family: 'JetBrains Mono', monospace;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 12px;
+            gap: 12px;
+        }
+
+        .header-font { font-family: 'Orbitron', sans-serif; }
+
+        .glass-panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.5);
+            position: relative;
+        }
+
+        /* Efecto CRT de líneas de escaneo */
+        .glass-panel::after {
+            content: " ";
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.08) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.02), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.02));
+            background-size: 100% 3px, 3px 100%;
+            pointer-events: none;
+            z-index: 50;
+            border-radius: inherit;
+        }
+
+        .grid-bg {
+            background-image: 
+                radial-gradient(circle at 1px 1px, rgba(74, 222, 128, 0.08) 1px, transparent 0);
+            background-size: 25px 25px;
+        }
+
+        @keyframes scanning {
+            0% { top: -5%; opacity: 0; }
+            50% { opacity: 0.6; }
+            100% { top: 105%; opacity: 0; }
+        }
+
+        .scan-bar {
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(to right, transparent, var(--neon-green), transparent);
+            box-shadow: 0 0 15px var(--neon-green);
+            position: absolute;
+            animation: scanning 4s linear infinite;
+            z-index: 5;
+        }
+
+        .radar-line {
+            transform-origin: center;
+            animation: rotateRadar 4s linear infinite;
+        }
+
+        @keyframes rotateRadar {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .nozzle-glow {
+            animation: nozzlePulse 1s infinite alternate;
+        }
+
+        @keyframes nozzlePulse {
+            from { box-shadow: 0 0 2px var(--neon-blue); border-color: rgba(34, 211, 238, 0.2); }
+            to { box-shadow: 0 0 12px var(--neon-blue); border-color: var(--neon-blue); }
+        }
+
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+
+        .status-pill {
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- BARRA SUPERIOR DE TELEMETRÍA -->
+    <header class="h-20 glass-panel rounded-2xl flex items-center justify-between px-8 border-b border-white/10 shrink-0 z-10">
+        <div class="flex flex-col">
+            <h1 class="header-font text-2xl font-black text-white tracking-tighter italic leading-none">
+                AGRO<span class="text-lime-400">SCAN</span><span class="text-[10px] ml-2 font-normal text-slate-500 tracking-normal not-italic">GCS TÁCTICA v5.2</span>
+            </h1>
+            <div class="flex gap-3 mt-2">
+                <span class="status-pill text-lime-400 bg-lime-400/10 border border-lime-400/30">AES 256-BIT ENCRYPT</span>
+                <span id="linkStatus" class="status-pill text-blue-400 bg-blue-400/10 border border-blue-400/30">LINK: 142ms</span>
+            </div>
+        </div>
+
+        <div class="flex gap-10 items-center">
+            <div class="text-right">
+                <div class="text-[9px] text-slate-500 uppercase tracking-widest font-bold">POSICIÓN RTK</div>
+                <div id="coords" class="text-xs font-mono font-bold text-slate-200">12.0428S | 77.0291W</div>
+            </div>
+            <div class="flex flex-col items-center border-l border-white/5 pl-10">
+                <div class="text-[9px] text-slate-500 uppercase font-bold">BLOQUEO GNSS</div>
+                <div class="flex items-end gap-1">
+                    <span id="satCount" class="text-xl font-black text-lime-400 leading-none">28</span>
+                    <span class="text-[8px] mb-0.5 text-lime-600 font-bold">SATS</span>
+                </div>
+            </div>
+            <div class="flex flex-col items-end border-l border-white/5 pl-10 min-w-[120px]">
+                <div class="text-[9px] text-slate-500 uppercase font-bold text-right">ESTADO OPERATIVO</div>
+                <div id="missionBadge" class="text-xs font-bold text-lime-400 uppercase tracking-tighter">Standby - Ready</div>
+            </div>
+        </div>
+    </header>
+
+    <!-- CUADRÍCULA PRINCIPAL -->
+    <main class="flex-1 flex gap-3 min-h-0">
+        
+        <!-- IZQUIERDA: INSTRUMENTACIÓN -->
+        <aside class="w-80 flex flex-col gap-3 shrink-0">
+            <!-- GIROSCOPIO -->
+            <div class="glass-panel rounded-2xl p-6 flex-1 flex flex-col items-center justify-center overflow-hidden">
+                <div class="absolute top-4 left-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest z-10">Giroscopio Inercial</div>
+                <div class="relative w-52 h-52 border-[6px] border-slate-800 rounded-full overflow-hidden bg-slate-900 shadow-2xl">
+                    <div id="horizon" class="absolute inset-0 transition-transform duration-150 ease-linear" style="transform: rotate(0deg) translateY(0%)">
+                        <div class="h-1/2 bg-gradient-to-b from-sky-400/40 to-sky-600/60"></div>
+                        <div class="h-0.5 bg-white shadow-[0_0_15px_white] relative z-10"></div>
+                        <div class="h-1/2 bg-gradient-to-b from-amber-800/40 to-amber-950/70"></div>
+                    </div>
+                    <div class="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                        <div class="w-full flex justify-between px-6">
+                            <div class="w-16 h-1 bg-lime-400 shadow-[0_0_8px_#4ade80]"></div>
+                            <div class="w-16 h-1 bg-lime-400 shadow-[0_0_8px_#4ade80]"></div>
+                        </div>
+                        <div class="absolute w-8 h-8 border-2 border-lime-400 rounded-full"></div>
+                    </div>
+                </div>
+                <div class="mt-4 flex gap-8 text-xs font-bold w-full justify-around px-4">
+                    <div class="text-center"><div class="text-slate-500 text-[10px] mb-1">PITCH</div><div id="pitchVal" class="text-white">0.0°</div></div>
+                    <div class="text-center"><div class="text-slate-500 text-[10px] mb-1">ROLL</div><div id="rollVal" class="text-white">0.0°</div></div>
+                    <div class="text-center"><div class="text-slate-500 text-[10px] mb-1">YAW</div><div id="yawVal" class="text-white">182°</div></div>
+                </div>
+            </div>
+
+            <!-- RADAR -->
+            <div class="glass-panel h-64 rounded-2xl p-4 flex flex-col items-center relative overflow-hidden shrink-0">
+                <div class="absolute top-3 left-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest">Radar de Colisión</div>
+                <div class="relative w-44 h-44 mt-4 border border-lime-500/20 rounded-full flex items-center justify-center">
+                    <div class="absolute inset-0 border border-lime-500/10 rounded-full scale-[0.66]"></div>
+                    <div class="absolute inset-0 border border-lime-500/10 rounded-full scale-[0.33]"></div>
+                    <div class="radar-line absolute w-full h-0.5 bg-gradient-to-r from-transparent via-lime-500/50 to-lime-500"></div>
+                    
+                    <div id="obstacle" class="absolute w-3 h-3 bg-red-500 rounded-full shadow-[0_0_20px_red] transition-all duration-300" style="top: 25%; left: 35%"></div>
+                    <div class="w-1.5 h-1.5 bg-white rounded-full z-10 shadow-white shadow-sm"></div>
+                </div>
+                <div class="mt-4 text-[10px] text-center w-full bg-black/40 py-2 rounded-lg border border-white/5">
+                    <span class="text-slate-500 uppercase">Proximidad:</span>
+                    <span id="distObs" class="text-red-400 font-bold ml-2">---</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- CENTRO: VISOR HUD -->
+        <div class="flex-1 flex flex-col gap-3 min-w-0">
+            <section class="flex-[3] glass-panel rounded-3xl overflow-hidden grid-bg flex flex-col relative min-h-[350px]">
+                <div class="scan-bar"></div>
+                
+                <div class="absolute inset-0 pointer-events-none p-8 flex flex-col justify-between z-20">
+                    <div class="flex justify-between items-start">
+                        <div class="flex flex-col gap-4">
+                            <div class="bg-black/80 backdrop-blur-md p-4 rounded-xl border-l-4 border-lime-500 min-w-[160px]">
+                                <div class="text-[9px] text-slate-500 uppercase font-black tracking-widest mb-1">Velocidad</div>
+                                <div class="flex items-baseline gap-1">
+                                    <span id="velVal" class="text-4xl font-black text-white">0.0</span>
+                                    <span class="text-[10px] text-lime-400 font-bold">KM/H</span>
+                                </div>
+                            </div>
+                            <div class="bg-black/80 backdrop-blur-md p-4 rounded-xl border-l-4 border-blue-500 min-w-[160px]">
+                                <div class="text-[9px] text-slate-500 uppercase font-black tracking-widest mb-1">Viento</div>
+                                <div class="flex items-baseline gap-1">
+                                    <span id="windVal" class="text-xl font-black text-white">12.4</span>
+                                    <span class="text-[10px] text-blue-400 font-bold">KM/H</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bg-black/80 backdrop-blur-md p-4 rounded-xl border-r-4 border-cyan-500 text-right min-w-[160px]">
+                            <div class="text-[9px] text-slate-500 uppercase font-black tracking-widest mb-1">Altitud AGL</div>
+                            <div class="flex items-baseline justify-end gap-1">
+                                <span id="altVal" class="text-4xl font-black text-white">0.0</span>
+                                <span class="text-[10px] text-cyan-400 font-bold">M</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- OBJETIVO CENTRAL -->
+                    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+                        <div class="relative w-80 h-80 border border-white/10 rounded-full flex items-center justify-center">
+                            <div class="absolute w-full h-px bg-white/10"></div>
+                            <div class="absolute h-full w-px bg-white/10"></div>
+                            
+                            <!-- DRON VISUAL -->
+                            <div id="droneVisual" class="transition-transform duration-100 flex flex-col items-center">
+                                <svg class="w-24 h-24 text-lime-400 filter drop-shadow(0 0 15px rgba(163, 230, 53, 0.5))" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="0.8" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                                    <circle cx="12" cy="11" r="1.8" fill="currentColor"/>
+                                </svg>
+                                <!-- EFECTO SPRAY -->
+                                <div id="sprayVisual" class="hidden opacity-0 transition-opacity duration-300">
+                                    <div class="w-48 h-64 bg-gradient-to-b from-cyan-400/40 via-cyan-400/10 to-transparent blur-2xl -mt-8"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-between items-end">
+                        <div class="text-[10px] font-bold text-white/40 tracking-[0.4em] uppercase">Sector: Lote_04B (Soya) | Scan: Activo</div>
+                        <div class="flex gap-2">
+                            <div class="px-3 py-1 bg-white/5 rounded text-[10px] font-bold border border-white/10">HD_STREAM: OK</div>
+                            <div class="px-3 py-1 bg-lime-400/10 rounded text-[10px] font-bold text-lime-400 border border-lime-400/20">4K RAW: ON</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- GRÁFICOS INFERIORES -->
+            <div class="h-44 grid grid-cols-2 gap-3 shrink-0">
+                <div class="glass-panel rounded-2xl p-4 flex flex-col">
+                    <span class="text-[9px] text-slate-500 font-black uppercase mb-2 tracking-widest">Seguimiento de Altura (Laser)</span>
+                    <div class="flex-1 min-h-0">
+                        <canvas id="altChart"></canvas>
+                    </div>
+                </div>
+                <div class="glass-panel rounded-2xl p-4 flex flex-col">
+                    <span class="text-[9px] text-slate-500 font-black uppercase mb-2 tracking-widest">Caudal de Atomización (L/min)</span>
+                    <div class="flex-1 min-h-0">
+                        <canvas id="flowChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- DERECHA: CONTROL Y LOGS -->
+        <aside class="w-80 flex flex-col gap-3 shrink-0">
+            <div class="glass-panel rounded-2xl p-6">
+                <div class="space-y-6">
+                    <div>
+                        <div class="flex justify-between text-[10px] font-black mb-2 uppercase">
+                            <span class="text-cyan-400">Tanque de Mezcla</span>
+                            <span id="tankValue" class="text-white">12.4 / 20.0 L</span>
+                        </div>
+                        <div class="h-2 bg-slate-900 rounded-full overflow-hidden border border-white/5 p-[1px]">
+                            <div id="tankBar" class="h-full bg-gradient-to-r from-cyan-600 to-cyan-400 transition-all duration-500" style="width: 62%"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[10px] font-black mb-2 uppercase">
+                            <span class="text-lime-400">Batería LiPo 12S</span>
+                            <span id="batValue" class="text-white">88%</span>
+                        </div>
+                        <div class="h-2 bg-slate-900 rounded-full overflow-hidden border border-white/5 p-[1px]">
+                            <div id="batBar" class="h-full bg-gradient-to-r from-lime-600 to-lime-400 transition-all duration-500" style="width: 88%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-5">
+                <div class="text-[9px] text-slate-500 mb-4 font-black uppercase tracking-widest">Estado de Boquillas</div>
+                <div class="grid grid-cols-4 gap-2 mb-6">
+                    <div class="nozzle-btn p-2 border border-white/10 rounded-lg text-center bg-white/5" id="noz1">
+                        <div class="w-2 h-2 rounded-full bg-slate-700 mx-auto mb-1 transition-colors"></div>
+                        <span class="text-[8px] font-bold text-slate-500">N1</span>
+                    </div>
+                    <div class="nozzle-btn p-2 border border-white/10 rounded-lg text-center bg-white/5" id="noz2">
+                        <div class="w-2 h-2 rounded-full bg-slate-700 mx-auto mb-1 transition-colors"></div>
+                        <span class="text-[8px] font-bold text-slate-500">N2</span>
+                    </div>
+                    <div class="nozzle-btn p-2 border border-white/10 rounded-lg text-center bg-white/5" id="noz3">
+                        <div class="w-2 h-2 rounded-full bg-slate-700 mx-auto mb-1 transition-colors"></div>
+                        <span class="text-[8px] font-bold text-slate-500">N3</span>
+                    </div>
+                    <div class="nozzle-btn p-2 border border-white/10 rounded-lg text-center bg-white/5" id="noz4">
+                        <div class="w-2 h-2 rounded-full bg-slate-700 mx-auto mb-1 transition-colors"></div>
+                        <span class="text-[8px] font-bold text-slate-500">N4</span>
+                    </div>
+                </div>
+
+                <div class="flex flex-col gap-2">
+                    <button onclick="toggleMission()" id="btnStart" class="bg-lime-500 hover:bg-lime-400 text-black header-font font-black py-4 rounded-xl text-[11px] uppercase tracking-wider transition-all shadow-[0_4px_12px_rgba(132,204,22,0.3)] active:translate-y-1">
+                        EJECUTAR PLAN DE VUELO
+                    </button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="toggleSpray()" id="btnSpray" class="bg-slate-800 border border-white/10 text-white font-bold py-3 rounded-xl text-[9px] uppercase hover:bg-slate-700 transition-colors">
+                            BOMBAS: OFF
+                        </button>
+                        <button onclick="rtl()" class="bg-orange-500/10 text-orange-400 border border-orange-500/40 font-bold py-3 rounded-xl text-[9px] uppercase hover:bg-orange-500/20">
+                            REGRESAR (RTL)
+                        </button>
+                    </div>
+                    <button onclick="emergencyStop()" class="bg-red-600/20 text-red-500 border border-red-500/40 font-bold py-3 rounded-xl text-[9px] uppercase mt-1 hover:bg-red-600/30">
+                        KILL SWITCH
+                    </button>
+                </div>
+            </div>
+
+            <!-- CONSOLA -->
+            <div class="glass-panel flex-1 rounded-2xl overflow-hidden flex flex-col min-h-0">
+                <div class="bg-white/5 px-4 py-2 border-b border-white/5 flex justify-between items-center">
+                    <span class="text-[9px] font-black uppercase text-slate-500">Misión Terminal</span>
+                    <span class="text-[8px] text-lime-500 animate-pulse font-bold">ONLINE</span>
+                </div>
+                <div id="logConsole" class="p-4 flex-1 overflow-y-auto custom-scrollbar text-[10px] space-y-2 font-mono leading-tight bg-black/10">
+                    <div class="text-lime-500 opacity-60">>> INICIALIZANDO GCS...</div>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        let isActive = false;
+        let isSpraying = false;
+        let tank = 12.4;
+        let bat = 88;
+        let alt = 0;
+        let vel = 0;
+        let simInterval;
+        let altChart, flowChart;
+
+        function initCharts() {
+            const commonOptions = {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { display: false },
+                    y: { 
+                        grid: { color: 'rgba(255,255,255,0.03)' },
+                        ticks: { color: 'rgba(255,255,255,0.2)', font: { size: 8 } }
+                    }
+                },
+                plugins: { legend: { display: false } },
+                elements: { 
+                    line: { tension: 0.3, borderWidth: 2 },
+                    point: { radius: 0 } 
+                },
+                animation: false
+            };
+
+            altChart = new Chart(document.getElementById('altChart'), {
+                type: 'line',
+                data: {
+                    labels: Array(30).fill(''),
+                    datasets: [{
+                        data: Array(30).fill(0),
+                        borderColor: '#22d3ee',
+                        backgroundColor: 'rgba(34, 211, 238, 0.05)',
+                        fill: true
+                    }]
+                },
+                options: commonOptions
+            });
+
+            flowChart = new Chart(document.getElementById('flowChart'), {
+                type: 'line',
+                data: {
+                    labels: Array(30).fill(''),
+                    datasets: [{
+                        data: Array(30).fill(0),
+                        borderColor: '#4ade80',
+                        backgroundColor: 'rgba(74, 222, 128, 0.05)',
+                        fill: true
+                    }]
+                },
+                options: commonOptions
+            });
+        }
+
+        function addLog(msg, color = 'slate-400') {
+            const log = document.getElementById('logConsole');
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString('es-ES', { hour12: false, minute:'2-digit', second:'2-digit' });
+            div.className = `text-${color}`;
+            div.innerHTML = `<span class="opacity-30">[${time}]</span> >> ${msg}`;
+            log.prepend(div);
+        }
+
+        function toggleMission() {
+            isActive = !isActive;
+            const btn = document.getElementById('btnStart');
+            const badge = document.getElementById('missionBadge');
+            
+            if(isActive) {
+                btn.innerText = "ABORTAR MISIÓN";
+                btn.classList.replace('bg-lime-500', 'bg-red-500');
+                btn.classList.replace('text-black', 'text-white');
+                badge.innerText = "Operando - Modo Auto";
+                badge.className = "text-xs font-bold text-cyan-400 uppercase tracking-tighter animate-pulse";
+                addLog("DESPEGUE CONFIRMADO: SIGUIENDO RUTA WP_004", "lime-400");
+                if(!simInterval) startSimulation();
+            } else {
+                btn.innerText = "EJECUTAR PLAN DE VUELO";
+                btn.classList.replace('bg-red-500', 'bg-lime-500');
+                btn.classList.replace('text-white', 'text-black');
+                badge.innerText = "Standby - Ready";
+                badge.className = "text-xs font-bold text-lime-400 uppercase tracking-tighter";
+                addLog("MISIÓN PAUSADA: MANTENIENDO POSICIÓN", "orange-400");
+            }
+        }
+
+        function toggleSpray() {
+            isSpraying = !isSpraying;
+            const btn = document.getElementById('btnSpray');
+            const visual = document.getElementById('sprayVisual');
+            const nozzles = document.querySelectorAll('.nozzle-btn');
+
+            if(isSpraying) {
+                btn.innerText = "BOMBAS: ON";
+                btn.className = "bg-cyan-600 text-white font-bold py-3 rounded-xl text-[9px] uppercase shadow-[0_0_15px_rgba(34,211,238,0.3)]";
+                visual.classList.remove('hidden');
+                setTimeout(() => visual.classList.add('opacity-100'), 50);
+                nozzles.forEach(n => {
+                    n.classList.add('nozzle-glow');
+                    n.querySelector('div').className = "w-2 h-2 rounded-full bg-cyan-400 mx-auto mb-1";
+                    n.querySelector('span').className = "text-[8px] font-bold text-cyan-400";
+                });
+                addLog("BOMBAS ACTIVADAS: CAUDAL NOMINAL", "cyan-400");
+            } else {
+                btn.innerText = "BOMBAS: OFF";
+                btn.className = "bg-slate-800 border border-white/10 text-white font-bold py-3 rounded-xl text-[9px] uppercase";
+                visual.classList.remove('opacity-100');
+                setTimeout(() => visual.classList.add('hidden'), 300);
+                nozzles.forEach(n => {
+                    n.classList.remove('nozzle-glow');
+                    n.querySelector('div').className = "w-2 h-2 rounded-full bg-slate-700 mx-auto mb-1";
+                    n.querySelector('span').className = "text-[8px] font-bold text-slate-500";
+                });
+                addLog("BOMBAS CERRADAS", "slate-500");
+            }
+        }
+
+        function startSimulation() {
+            simInterval = setInterval(() => {
+                const drone = document.getElementById('droneVisual');
+                const horizon = document.getElementById('horizon');
+                const obstacle = document.getElementById('obstacle');
+
+                // Telemetría dinámica
+                if(isActive) {
+                    alt = Math.max(2.8, alt + (Math.random() - 0.5) * 0.2);
+                    if(alt > 3.5) alt = 3.5;
+                    vel = 18.2 + (Math.random() - 0.5) * 2;
+                    bat -= 0.005;
+                    if(isSpraying && tank > 0) tank -= 0.015;
+                } else {
+                    alt = Math.max(0, alt - 0.1);
+                    vel = Math.max(0, vel - 0.5);
+                }
+
+                let flow = isSpraying ? 2.4 + (Math.random() * 0.3) : 0;
+
+                // Actualizar UI
+                document.getElementById('altVal').innerText = alt.toFixed(1);
+                document.getElementById('velVal').innerText = vel.toFixed(1);
+                document.getElementById('tankValue').innerText = `${Math.max(0, tank).toFixed(1)} / 20.0 L`;
+                document.getElementById('tankBar').style.width = (tank / 20 * 100) + "%";
+                document.getElementById('batValue').innerText = Math.floor(bat) + "%";
+                document.getElementById('batBar').style.width = bat + "%";
+                
+                // Gráficos
+                altChart.data.datasets[0].data.push(alt);
+                altChart.data.datasets[0].data.shift();
+                altChart.update();
+
+                flowChart.data.datasets[0].data.push(flow);
+                flowChart.data.datasets[0].data.shift();
+                flowChart.update();
+
+                // Movimientos visuales
+                if(isActive) {
+                    const tilt = (Math.random() - 0.5) * 10;
+                    const shiftY = (Math.random() - 0.5) * 5;
+                    drone.style.transform = `translate(${shiftY}px, ${shiftY}px) rotate(${tilt/3}deg)`;
+                    horizon.style.transform = `rotate(${tilt}deg) translateY(${shiftY * 3}%)`;
+                    
+                    document.getElementById('pitchVal').innerText = (shiftY * 2).toFixed(1) + "°";
+                    document.getElementById('rollVal').innerText = tilt.toFixed(1) + "°";
+
+                    // Radar
+                    const rTime = Date.now() / 1000;
+                    obstacle.style.top = (50 + Math.sin(rTime) * 25) + "%";
+                    obstacle.style.left = (50 + Math.cos(rTime) * 35) + "%";
+                    document.getElementById('distObs').innerText = (12 + Math.random() * 2).toFixed(1) + "m";
+                }
+
+                if(bat < 15) addLog("BATERÍA CRÍTICA: INICIAR RTL", "red-500");
+
+            }, 100);
+        }
+
+        function emergencyStop() {
+            isActive = false;
+            isSpraying = false;
+            clearInterval(simInterval);
+            simInterval = null;
+            document.getElementById('missionBadge').innerText = "CRITICAL FAILURE";
+            document.getElementById('missionBadge').className = "text-xs font-black text-red-500 underline animate-ping";
+            addLog("!!! KILL SWITCH ACTIVADO - MOTORES APAGADOS !!!", "red-500");
+            document.querySelectorAll('.nozzle-btn').forEach(n => {
+                n.classList.remove('nozzle-glow');
+                n.querySelector('div').className = "w-2 h-2 rounded-full bg-red-900 mx-auto mb-1";
+            });
+        }
+
+        function rtl() {
+            addLog("COMANDO: RETORNO AL PUNTO DE LANZAMIENTO", "orange-400");
+            isActive = true;
+            isSpraying = false;
+            document.getElementById('missionBadge').innerText = "RTL - Regresando";
+        }
+
+        window.onload = () => {
+            initCharts();
+            addLog("ENLACE NEURAL ESTABLECIDO", "lime-400");
+            addLog("SISTEMA DE ARMADO: LISTO", "lime-400");
+            startSimulation();
+        }
+    </script>
+</body>
+</html>
